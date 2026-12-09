@@ -157,6 +157,22 @@ For a custom provider, add its origin to `EXTRA_CONNECT_SRC` in
 `/etc/mindspark/env` and restart (`systemctl restart mindspark`), otherwise the
 Content-Security-Policy blocks the request.
 
+## Short share links
+
+On this VM, **Copy share link** stores a read-only snapshot and copies a short
+link such as `https://mindspark.myimagine.io/#s=AbC12dEf` instead of embedding
+the whole gzipped map in the URL.
+
+- Snapshots live in `/var/lib/mindspark/shares/<id>.json` (systemd
+  `StateDirectory=mindspark`), one file per share, no database.
+- `POST /api/share` creates one; `GET /api/share/<id>` serves it with a long
+  immutable cache. IDs are random 8-character base64url strings.
+- A share is a public snapshot: anyone with the link can read it. Updating the
+  map does not update an existing share - copy a new link.
+- Static deployments (no `/api/share`) automatically fall back to the
+  self-contained `#view=` link, so sharing still works without a backend.
+- Back up `/var/lib/mindspark` if you want to keep the shares across a rebuild.
+
 ## Updates
 
 ```bash

@@ -45,7 +45,7 @@ Everything below the "Collaboration" heading needs the optional cloud worker; ev
 - **Import** JSON, OPML, Markdown, GitMind (`.gmind`) and MindMeister (`.mind`) files
 - **Export** to PNG, PDF, JSON, Markdown/text, Word (`.doc`), Mermaid, a references list, or a prompt
 - **Print without the background** - *Export → Print map* prints the map (or saves it as PDF) on a plain white page with no theme texture
-- **Read-only share links** - *Copy share link* gzip-encodes the **entire map into a `#view=` URL**; anyone can open it without an account or server, then save an editable copy into their own MindSpark
+- **Read-only share links** - *Copy share link* creates a short `#s=<id>` snapshot on the self-hosted server (falling back to a gzip-packed `#view=` URL on static builds); anyone can open it without an account, then save an editable copy into their own MindSpark
 - **Persistence** - SQLite when self-hosted, or your own private GitHub repo in cloud mode
 
 **Markdown ⇄ Mind map** (always local)
@@ -99,7 +99,7 @@ MindSpark's editor is 100% client-side. The only things that require the optiona
 | **Markdown mode** (two-way sync, preview, PDF export), citations | ✅ | ✅ | ✅ |
 | Import / export (JSON, OPML, Markdown, PNG, PDF, `.doc`, Mermaid, …) | ✅ | ✅ | ✅ |
 | Version history, undo/redo, search, presentation mode | ✅ | ✅ | ✅ |
-| **Read-only share links** (`#view=`, whole map encoded in the URL) | ✅ | ✅ | ✅ |
+| **Read-only share links** (`#s=<id>` on the server, `#view=` packed URL on static) | ✅ | ✅ | ✅ |
 | Save maps to **your own private repo** (GitHub, Gitea, Forgejo, GitLab) | ✅ *(SQLite, no forge)* | ✅ *(token)* | ✅ *(token, or GitHub OAuth)* |
 | One-click **"Sign in with GitHub"** (OAuth) | ❌ | ❌ | ✅ |
 | **Cloud share (editable)** `#shared=` links | ❌ | ❌ | ✅ |

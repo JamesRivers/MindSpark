@@ -8,12 +8,15 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 18100 + Math.floor(Math.random() * 700);
 const BASE = `http://127.0.0.1:${PORT}`;
+const SHARE_DIR = mkdtempSync(join(tmpdir(), 'mindspark-share-'));
 let child;
 
 async function waitFor(url, tries = 60) {
@@ -37,14 +40,15 @@ before(async () => {
       GITHUB_CLIENT_ID: 'client-id',
       GITHUB_CLIENT_SECRET: 'client-secret',
       DEFAULT_REPO: 'acme/mindspark-maps',
-      ALLOWED_GITHUB_LOGINS: 'alice,bob'
+      ALLOWED_GITHUB_LOGINS: 'alice,bob',
+      SHARE_DIR
     },
     stdio: 'ignore'
   });
   await waitFor(`${BASE}/status`);
 });
 
-after(() => { try { child.kill('SIGTERM'); } catch {} });
+after(() => { try { child.kill('SIGTERM'); } catch {} try { rmSync(SHARE_DIR, { recursive: true, force: true }); } catch {} });
 
 describe('selfhost server', () => {
   test('/healthz is 404 so the client selects GitHub-backed storage', async () => {
@@ -61,6 +65,7 @@ describe('selfhost server', () => {
     assert.equal(j.oauth, true);
     assert.equal(j.repo, 'acme/mindspark-maps');
     assert.equal(j.allowlist, true);
+    assert.equal(j.share, 'file');
     assert.equal(JSON.stringify(j).includes('client-secret'), false);
   });
 
@@ -127,5 +132,34 @@ describe('selfhost server', () => {
 
     const get = await fetch(`${BASE}/api/llm/opencode/openai/v1/chat/completions`);
     assert.equal(get.status, 405);
+  });
+});
+
+describe('short share links', () => {
+  const payload = () => ({ v: 1, title: 'Short share', color: '#e0613a', rootId: 'r',
+    nodes: { r: { id: 'r', text: 'Root', parent: null } },
+    stickies: { s1: { id: 's1', text: 'note', x: 0, y: 0, w: 240, h: 160, z: 1, color: '#fff7b0' } },
+    groups: [{ id: 'g1', x: 0, y: 0, w: 360, h: 240, label: 'Group' }] });
+
+  test('a map can be stored and fetched by an 8-character id', async () => {
+    const body = payload();
+    const r = await fetch(`${BASE}/api/share`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
+    });
+    assert.equal(r.status, 201);
+    const { id } = await r.json();
+    assert.match(id, /^[A-Za-z0-9_-]{6,32}$/);
+    const g = await fetch(`${BASE}/api/share/${id}`);
+    assert.equal(g.status, 200);
+    assert.deepEqual(await g.json(), body);
+  });
+
+  test('rejects non-map JSON and unknown ids', async () => {
+    const bad = await fetch(`${BASE}/api/share`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ hello: 'world' })
+    });
+    assert.equal(bad.status, 400);
+    const missing = await fetch(`${BASE}/api/share/doesnotexist`);
+    assert.equal(missing.status, 404);
   });
 });

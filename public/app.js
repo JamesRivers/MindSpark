@@ -18655,6 +18655,8 @@ async function _gunzip(bytes, max=20*1024*1024){
 function _shareePayload(m){
   const p = { v:1, title:m.title, color:m.color, style:m.style, layout:m.layout,
               rootId:m.rootId, nodes:m.nodes, links:m.links||[], vars:m.vars||{} };
+  if(m.stickies && Object.keys(m.stickies).length) p.stickies = m.stickies;
+  if(Array.isArray(m.groups) && m.groups.length) p.groups = m.groups;
   if(m.layoutConfig) p.layoutConfig = m.layoutConfig;   // omitted entirely when unset
   if(m.layoutParams) p.layoutParams = m.layoutParams;   // structural spacing, e.g. a tree-table preset
   if(m.styleConfig) p.styleConfig = m.styleConfig;
@@ -18663,7 +18665,25 @@ function _shareePayload(m){
   return p;
 }
 async function buildShareLink(){
-  const json=JSON.stringify(_shareePayload(map));
+  const payload=_shareePayload(map);
+  // Preferred: a short server-backed link (#s=<id>) when this deployment has
+  // the endpoint. Static deployments fall through to the self-contained
+  // #view= link, which needs no server but grows with the map.
+  try{
+    const r=await fetch(appUrl('api/share'), {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(payload)
+    });
+    if(r.ok){
+      const j=await r.json();
+      if(j && typeof j.id==='string' && j.id){
+        const base = window.MINDSPARK_HOST?.shareBase || location.origin + location.pathname;
+        return base + '#s=' + encodeURIComponent(j.id);
+      }
+    }
+  }catch(e){ /* static or server share disabled: fall back below */ }
+  const json=JSON.stringify(payload);
   const gz=await _gzip(json);
   const token = gz ? ('g'+_b64urlFromBytes(gz)) : ('r'+_b64urlFromBytes(new TextEncoder().encode(json)));
   const base = window.MINDSPARK_HOST?.shareBase || location.origin + location.pathname;
@@ -18679,10 +18699,13 @@ async function copyShareLink(){
   if(!map) return;
   try{
     const url=await buildShareLink();
+    const short=/#s=/.test(url);
     const kb=Math.round(url.length/1024*10)/10;
-    const finish=()=> toast(url.length>12000
-      ? `Link copied (~${kb} KB) - very long links may not open everywhere; consider removing large images`
-      : 'Read-only share link copied');
+    const finish=()=> toast(short
+      ? 'Short share link copied'
+      : (url.length>12000
+        ? `Link copied (~${kb} KB) - very long links may not open everywhere; consider removing large images`
+        : 'Read-only share link copied'));
     if(navigator.clipboard?.writeText){
       navigator.clipboard.writeText(url).then(finish, ()=>showShareFallback(url));
     } else showShareFallback(url);
@@ -18704,19 +18727,16 @@ function showShareFallback(url){
   m.querySelector('.vf-close').onclick=close;
   m.querySelector('.vf-backdrop').onclick=close;
 }
-async function tryEnterSharedView(){
-  const h=location.hash||'';
-  const mt=h.match(/^#view=(.+)$/);
-  if(!mt) return false;
-  let payload;
-  try{ payload=await decodeShareToken(mt[1]); }
-  catch(e){ console.error('bad share link',e); return false; }
+function enterReadonlyPayload(payload){
+  if(!payload || typeof payload!=='object') return false;
   READONLY=true;
   document.body.classList.add('shared-view');
   map=sanitizeMapData({ id:'shared', title:payload.title||'Shared map', color:payload.color||'#e0613a',
         style:payload.style, layout:payload.layout, rootId:payload.rootId,
         nodes:payload.nodes||{}, links:payload.links||[], vars:payload.vars||{},
+        stickies:payload.stickies, groups:payload.groups,
         layoutParams:payload.layoutParams, layoutConfig:payload.layoutConfig, styleConfig:payload.styleConfig, lookConfig:payload.lookConfig, themeConfig:payload.themeConfig });
+  if(!map) return false;
   sel=null;
   $('#mapTitle').value=map.title; $('#mapTitle').readOnly=true;
   // Grow the title <input> to fit the whole title (it clips to its width) so a
@@ -18737,6 +18757,28 @@ async function tryEnterSharedView(){
   requestAnimationFrame(settle);
   window.addEventListener('load', ()=>{ autoLayout(); fit(); }, { once:true });
   return true;
+}
+async function tryEnterSharedView(){
+  const h=location.hash||'';
+  const mt=h.match(/^#view=(.+)$/);
+  let payload=null;
+  if(mt){
+    try{ payload=await decodeShareToken(mt[1]); }
+    catch(e){ console.error('bad share link',e); return false; }
+  } else {
+    const ms=h.match(/^#s=([A-Za-z0-9_-]{6,32})$/);
+    if(!ms) return false;
+    try{
+      const r=await fetch(appUrl('api/share/'+ms[1]), { cache:'no-store' });
+      if(!r.ok) throw new Error('HTTP '+r.status);
+      payload=await r.json();
+    }catch(e){
+      console.error('short share unavailable', e);
+      setTimeout(()=>{ try{ toast('This share link is unavailable - it may have expired, or the server is offline'); }catch(_){} }, 700);
+      return false;
+    }
+  }
+  return enterReadonlyPayload(payload);
 }
 function showSharedBanner(){
   if($('#sharedBanner')) return;
@@ -18762,6 +18804,7 @@ async function consumePendingImport(){
   map=sanitizeMapData({ id, title:(p.title||'Shared map')+' (copy)', titleAuto:false, color:p.color||'#e0613a',
         style:p.style, layout:p.layout, rootId:p.rootId, nodes:p.nodes||{},
         links:p.links||[], vars:p.vars||{}, updated:Date.now(),
+        stickies:p.stickies, groups:p.groups,
         layoutConfig:p.layoutConfig, styleConfig:p.styleConfig, lookConfig:p.lookConfig, themeConfig:p.themeConfig });   // an editable copy keeps the map's settings
   sel=map.rootId; history=[]; hpos=-1; pushHistory();
   $('#mapTitle').value=map.title;

@@ -36,6 +36,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
+const crypto = require('node:crypto');
 
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -51,6 +52,20 @@ const ALLOWED_LOGINS = new Set(
 );
 const EXTRA_CONNECT = (process.env.EXTRA_CONNECT_SRC || '')
   .trim().split(/\s+/).filter(o => /^https?:\/\/[^\s'"<>]+$/.test(o)).join(' ');
+
+// Short share links. Each shared map is one JSON file on disk, keyed by an
+// unguessable id. No database and no map content in memory beyond the request.
+// systemd's StateDirectory makes /var/lib/mindspark writable under
+// ProtectSystem=strict; local runs fall back to data/shares in the checkout.
+const SHARE_DIR = process.env.SHARE_DIR ||
+  (process.env.STATE_DIRECTORY ? path.join(process.env.STATE_DIRECTORY, 'shares')
+                               : path.join(__dirname, '..', 'data', 'shares'));
+const SHARE_ID_RE = /^[A-Za-z0-9_-]{6,32}$/;
+const MAX_SHARE_BODY = 8 * 1024 * 1024;
+const SHARE_MAX_PER_HOUR = 120;
+const shareRate = new Map();
+try { fs.mkdirSync(SHARE_DIR, { recursive: true, mode: 0o750 }); }
+catch (e) { console.warn('share directory is not writable:', SHARE_DIR, e.message); }
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -255,6 +270,74 @@ async function opencodeProxy(req, res, pathname) {
 }
 
 // ---------------------------------------------------------------------------
+// Short share links
+// ---------------------------------------------------------------------------
+function shareRateOk(req) {
+  const fwd = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  const ip = fwd || (req.socket && req.socket.remoteAddress) || 'unknown';
+  const now = Date.now();
+  const hits = (shareRate.get(ip) || []).filter(t => now - t < 3600 * 1000);
+  if (hits.length >= SHARE_MAX_PER_HOUR) return false;
+  hits.push(now);
+  shareRate.set(ip, hits);
+  if (shareRate.size > 2000) {
+    for (const [k, v] of shareRate) if (!v.length || now - v[v.length - 1] > 3600 * 1000) shareRate.delete(k);
+  }
+  return true;
+}
+
+async function createShare(req, res) {
+  if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) {
+    return sendJson(res, 415, { error: 'Content-Type must be application/json' });
+  }
+  if (!shareRateOk(req)) return sendJson(res, 429, { error: 'too many shares - try again later' });
+  if (Number(req.headers['content-length'] || 0) > MAX_SHARE_BODY) {
+    return sendJson(res, 413, { error: 'share is too large' });
+  }
+  let buf;
+  try { buf = await readBodyLimited(req, MAX_SHARE_BODY); }
+  catch (e) { return sendJson(res, e.status || 400, { error: e.message }); }
+  let payload;
+  try { payload = JSON.parse(buf.toString('utf8')); }
+  catch (e) { return sendJson(res, 400, { error: 'body must be JSON' }); }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
+      !payload.nodes || typeof payload.nodes !== 'object' || typeof payload.rootId !== 'string') {
+    return sendJson(res, 400, { error: 'not a mind map payload' });
+  }
+  try {
+    fs.mkdirSync(SHARE_DIR, { recursive: true, mode: 0o750 });
+    let id;
+    for (let i = 0; i < 5; i++) {
+      id = crypto.randomBytes(6).toString('base64url');
+      if (!fs.existsSync(path.join(SHARE_DIR, id + '.json'))) break;
+      id = null;
+    }
+    if (!id) return sendJson(res, 503, { error: 'could not allocate a share id' });
+    const target = path.join(SHARE_DIR, id + '.json');
+    const tmp = path.join(SHARE_DIR, '.' + id + '.tmp');
+    fs.writeFileSync(tmp, buf, { mode: 0o640 });
+    fs.renameSync(tmp, target);
+    return sendJson(res, 201, { id });
+  } catch (e) {
+    console.error('share write failed:', e.message);
+    return sendJson(res, 503, { error: 'share storage is unavailable' });
+  }
+}
+
+function getShare(req, res, id) {
+  if (!SHARE_ID_RE.test(id)) return sendJson(res, 400, { error: 'bad share id' });
+  let buf;
+  try { buf = fs.readFileSync(path.join(SHARE_DIR, id + '.json')); }
+  catch (e) { return sendJson(res, 404, { error: 'share not found' }); }
+  res.writeHead(200, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': buf.length,
+    'Cache-Control': 'public, max-age=31536000, immutable'
+  });
+  res.end(buf);
+}
+
+// ---------------------------------------------------------------------------
 // OAuth callback. Mirrors worker/oauth-worker.js: exchange the code, then hand
 // the token to the opener window via postMessage. The token is never written
 // to disk or logged. ALLOWED_GITHUB_LOGINS is optional and checked server-side
@@ -422,7 +505,8 @@ const server = http.createServer(async (req, res) => {
         repo: DEFAULT_REPO,
         allowlist: ALLOWED_LOGINS.size > 0,
         storage: 'github-repo',
-        collab: false
+        collab: false,
+        share: 'file'
       });
     }
 
@@ -443,6 +527,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === '/callback') return oauthCallback(req, res, url);
+
+    if (p === '/api/share' && req.method === 'POST') return createShare(req, res);
+    if (p.startsWith('/api/share/') && req.method === 'GET') return getShare(req, res, p.slice('/api/share/'.length));
 
     if (p.startsWith('/api/llm/opencode/')) return opencodeProxy(req, res, p);
 

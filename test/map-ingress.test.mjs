@@ -142,7 +142,7 @@ describe('sanitizeMapData - what it repairs', () => {
 });
 
 describe('every map ingress runs sanitizeMapData', () => {
-  for (const fn of ['loadMap', 'importFile', 'tryEnterSharedView', 'consumePendingImport', '_applySharedMap', 'adoptCloudMerged', 'normalizeLoadedMap']) {
+  for (const fn of ['loadMap', 'importFile', 'enterReadonlyPayload', 'consumePendingImport', '_applySharedMap', 'adoptCloudMerged', 'normalizeLoadedMap']) {
     test(fn + '()', () => {
       assert.match(extractFunction(fn), /sanitizeMapData\(/, fn + ' must sanitize the map it takes in');
     });

@@ -181,3 +181,15 @@ describe('group boxes in undo / redo', () => {
     assert.equal(api.map.groups[0].label, 'Group');
   });
 });
+
+describe('sticky notes and groups in share payloads', () => {
+  test('_shareePayload carries both new canvas object types', () => {
+    const { _shareePayload } = loadFns(['_shareePayload']);
+    const p = _shareePayload(base({
+      stickies: { s1: { id: 's1', text: 'note' } },
+      groups: [{ id: 'g1', label: 'Group' }]
+    }));
+    assert.deepEqual(p.stickies, { s1: { id: 's1', text: 'note' } });
+    assert.deepEqual(p.groups, [{ id: 'g1', label: 'Group' }]);
+  });
+});
