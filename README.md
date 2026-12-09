@@ -33,6 +33,7 @@ Everything below the "Collaboration" heading needs the optional cloud worker; ev
 - **Layout options** - Balanced (split left/right), Right, Left, or Down (org-chart)
 - **Incremental collapse / expand** - one branch depth per click, either per-node or across the whole map at once (cycles fully-open ↔ fully-closed, reporting progress as it goes)
 - **Touch support** - pan, pinch-zoom, drag and select on phones and tablets
+- **Floating sticky notes** - drop coloured annotations anywhere on the canvas, drag/resize/cycle colours, and they persist with the map, exports and version history
 - **Math** - write `$...$` (inline) or `$$...$$` (display) LaTeX and it renders as native **MathML**; equations also render in PNG exports. Zero dependencies - covers the common inline subset (sub/superscripts, Greek, operators, `\frac`, `\sqrt`, accents, fonts, function names)
 - **Node formulas** - a small Excel-like formula engine lives inside nodes: `SUM(children)`, `AVERAGE`, `MIN`/`MAX`, `IF`, `ROUND`, `SQRT`, and more, with autocomplete as you type. Turns a branch of numbers into a live-computed rollup instead of static text
 - **Version history** - browse, **diff** (added / removed / edited nodes), preview, and restore past versions

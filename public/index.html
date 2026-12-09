@@ -66,6 +66,7 @@
     <span class="tb-sep"></span>
     <div class="tb-group">
       <button class="tb wide primary" id="addChild" title="Add child (Tab)">＋ Topic</button>
+      <button class="tb" id="addSticky" title="Add a floating sticky note">🗒</button>
       <button class="tb" id="layout" title="Tidy layout (rearrange topics into a balanced tree)">⟐</button>
       <button class="tb" id="collapseAll" title="Collapse / expand all branches, one level per click">⊟</button>
       <button class="tb" id="mdToggle" title="Markdown mode - edit as text with live preview">&lt;/&gt;</button>
@@ -154,6 +155,7 @@
   <div class="stage" id="stage">
     <div id="viewport">
       <svg id="edges"></svg>
+      <div id="stickyLayer" class="sticky-layer"></div>
     </div>
 
     <div class="empty" id="empty" style="display:none">

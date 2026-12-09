@@ -1531,6 +1531,176 @@ function clearNodes(){
   _nodeEls.clear(); _nodeSig.clear(); _lastNodeOrder=[];
 }
 
+/* ============================================================
+   Floating sticky notes.
+   Canvas annotations that are not part of the tree: they live in
+   map.stickies, pan/zoom with #viewport, and are saved with the map
+   (so they travel in exports, backups, share links and version history).
+   ============================================================ */
+const STICKY_COLORS=['#fff7b0','#ffd9e8','#d9f2ff','#dcf5d0','#ffe8c7'];
+const STICKY_W=240, STICKY_H=160;
+const _stickyEls=new Map();       // id -> element in #stickyLayer
+let _stickyMapId=null;
+function _stickyLayer(){
+  let el=document.getElementById('stickyLayer');
+  if(!el){
+    el=document.createElement('div'); el.id='stickyLayer'; el.className='sticky-layer';
+    viewport.appendChild(el);
+  }
+  return el;
+}
+function stickyList(){ return (map && map.stickies) ? Object.values(map.stickies) : []; }
+function nextStickyZ(){ let z=0; for(const s of stickyList()) z=Math.max(z, Number(s.z)||0); return z+1; }
+function _stickyFront(id, el){
+  const s=map && map.stickies && map.stickies[id]; if(!s) return;
+  s.z=nextStickyZ();
+  if(el) el.style.zIndex=String(s.z);
+  scheduleSave();
+}
+function deleteSticky(id){
+  if(!map || !map.stickies || !map.stickies[id] || READONLY) return;
+  delete map.stickies[id];
+  pushHistory(); renderStickies();
+}
+function cycleStickyColor(id){
+  if(READONLY) return;
+  const s=map && map.stickies && map.stickies[id]; if(!s) return;
+  const i=STICKY_COLORS.indexOf(s.color);
+  s.color=STICKY_COLORS[(i+1+STICKY_COLORS.length)%STICKY_COLORS.length];
+  pushHistory(); renderStickies();
+}
+// A note is a different kind of object from a tree node, so a selected node's
+// floating formatting bar has no business over it. Clicking into a note clears
+// that selection the same way clicking bare canvas does.
+function _clearNodeSelectionForSticky(){
+  if(typeof multiSel!=='undefined' && multiSel.size && typeof clearMultiSelect==='function') clearMultiSelect();
+  if(!sel) return;
+  sel=null;
+  document.querySelectorAll('.node.sel').forEach(n=>n.classList.remove('sel'));
+  $('#nodebar')?.remove();
+}
+function createSticky(){
+  if(!map || READONLY) return;
+  _clearNodeSelectionForSticky();
+  const {w,h}=_stageSize();
+  const id='s'+uid();
+  const s={
+    id, text:'',
+    // Just right of the viewport centre, so a new note does not cover the root.
+    x:(w/2-view.x)/view.k+70,
+    y:(h/2-view.y)/view.k-STICKY_H/2,
+    w:STICKY_W, h:STICKY_H,
+    color:STICKY_COLORS[0], z:nextStickyZ()
+  };
+  map.stickies=map.stickies||{};
+  map.stickies[id]=s;
+  pushHistory(); renderStickies();
+  setTimeout(()=>{
+    const ta=document.querySelector(`.sticky-note[data-id="${id}"] .sticky-text`);
+    if(ta){ ta.focus(); ta.setSelectionRange(ta.value.length,ta.value.length); }
+  }, 0);
+}
+function _buildStickyEl(s){
+  const sid=s.id;
+  const current=()=>map && map.stickies && map.stickies[sid];
+  const el=document.createElement('div');
+  el.className='sticky-note';
+  el.dataset.id=sid;
+  el.innerHTML='<div class="sticky-head"><span class="sticky-grip" aria-hidden="true">⠿</span><span class="sticky-spacer"></span><button class="sticky-color" type="button" title="Change colour" aria-label="Change colour"></button><button class="sticky-del" type="button" title="Delete note" aria-label="Delete note">×</button></div><textarea class="sticky-text" placeholder="Sticky note…" spellcheck="true" aria-label="Sticky note text"></textarea><div class="sticky-resize" title="Resize note"></div>';
+  const ta=el.querySelector('.sticky-text');
+  ta.value=s.text||'';
+  if(READONLY) ta.readOnly=true;
+  ta.addEventListener('mousedown',e=>e.stopPropagation());
+  ta.addEventListener('input',()=>{
+    const cur=current(); if(!cur) return;
+    cur.text=ta.value;
+    scheduleSave();
+  });
+  ta.addEventListener('blur',()=>{ if(!READONLY) pushHistory(); });
+  // Any interaction on the note brings it above the other notes. The header
+  // drag commits the z change with the position on pointerup.
+  el.addEventListener('mousedown',e=>{ e.stopPropagation(); _clearNodeSelectionForSticky(); if(!READONLY) _stickyFront(sid, el); });
+  el.querySelector('.sticky-del').addEventListener('click',e=>{
+    e.stopPropagation(); deleteSticky(sid);
+  });
+  el.querySelector('.sticky-color').addEventListener('click',e=>{
+    e.stopPropagation(); cycleStickyColor(sid);
+  });
+  const head=el.querySelector('.sticky-head');
+  head.addEventListener('pointerdown',e=>{
+    const cur=current();
+    if(READONLY || !cur || e.button!==0 || e.target.closest('button')) return;
+    e.preventDefault(); e.stopPropagation();
+    _stickyFront(sid, el);
+    const sc=view.k*_uiZ();
+    const sx=e.clientX, sy=e.clientY, ox=cur.x, oy=cur.y;
+    const move=ev=>{
+      cur.x=ox+(ev.clientX-sx)/sc;
+      cur.y=oy+(ev.clientY-sy)/sc;
+      el.style.left=cur.x+'px'; el.style.top=cur.y+'px';
+    };
+    const up=()=>{
+      window.removeEventListener('pointermove',move);
+      window.removeEventListener('pointerup',up);
+      pushHistory();
+    };
+    window.addEventListener('pointermove',move);
+    window.addEventListener('pointerup',up);
+  });
+  const grip=el.querySelector('.sticky-resize');
+  grip.addEventListener('pointerdown',e=>{
+    const cur=current();
+    if(READONLY || !cur || e.button!==0) return;
+    e.preventDefault(); e.stopPropagation();
+    _stickyFront(sid, el);
+    const sc=view.k*_uiZ();
+    const sx=e.clientX, sy=e.clientY, sw=cur.w, sh=cur.h;
+    const move=ev=>{
+      cur.w=Math.max(140, Math.round(sw+(ev.clientX-sx)/sc));
+      cur.h=Math.max(90, Math.round(sh+(ev.clientY-sy)/sc));
+      el.style.width=cur.w+'px'; el.style.height=cur.h+'px';
+    };
+    const up=()=>{
+      window.removeEventListener('pointermove',move);
+      window.removeEventListener('pointerup',up);
+      pushHistory();
+    };
+    window.addEventListener('pointermove',move);
+    window.addEventListener('pointerup',up);
+  });
+  return el;
+}
+function renderStickies(){
+  const layer=_stickyLayer();
+  if(!map){
+    _stickyEls.clear(); layer.innerHTML=''; _stickyMapId=null; return;
+  }
+  if(_stickyMapId!==map.id){ _stickyEls.clear(); layer.innerHTML=''; _stickyMapId=map.id; }
+  const live=new Set();
+  for(const s of stickyList()){
+    if(!s || !s.id) continue;
+    live.add(s.id);
+    let el=_stickyEls.get(s.id);
+    if(!el){ el=_buildStickyEl(s); layer.appendChild(el); _stickyEls.set(s.id,el); }
+    el.style.left=s.x+'px'; el.style.top=s.y+'px';
+    el.style.width=s.w+'px'; el.style.height=s.h+'px';
+    el.style.background=s.color||STICKY_COLORS[0];
+    el.style.zIndex=String(Number(s.z)||1);
+    el.classList.toggle('readonly', !!READONLY);
+    const cbtn=el.querySelector('.sticky-color');
+    if(cbtn) cbtn.style.background=s.color||STICKY_COLORS[0];
+    const ta=el.querySelector('.sticky-text');
+    if(ta){
+      ta.readOnly=!!READONLY;
+      if(document.activeElement!==ta && ta.value!==(s.text||'')) ta.value=s.text||'';
+    }
+  }
+  for(const [id,el] of _stickyEls){
+    if(!live.has(id)){ el.remove(); _stickyEls.delete(id); }
+  }
+}
+
+
 // Tree table cells. The layout engine knows the width of every depth column and
 // the height of every subtree block; render() applies those as real element
 // sizes so the cards form one grid instead of an indented tree. Kept keyed by
@@ -1589,6 +1759,7 @@ function render(){
   clearFormulaCache();
   if(!map){
     clearNodes();
+    renderStickies();
     $('#empty').style.display='grid';
     $('#nodebar')?.remove();              // no node toolbar on a blank canvas
     if(activePicker){ activePicker.remove(); activePicker=null; }
@@ -1991,6 +2162,7 @@ function render(){
     _treeTableCellSizes = null;
   }
   drawEdges(hidden);
+  renderStickies();
   positionNodeBar();
   scheduleTokenTotal();
   updateMinimap();
@@ -5059,6 +5231,7 @@ function toggleMdMode(on){
 // edit instead. restore() must put back every field listed here.
 function historySnapshot(){
   return JSON.stringify({nodes:map.nodes,rootId:map.rootId,title:map.title,color:map.color,links:map.links||[],layout:map.layout,vars:map.vars||{},
+    stickies:map.stickies||{},
     style:map.style, layoutPreset:map.layoutPreset, layoutParams:map.layoutParams,
     layoutConfig:map.layoutConfig, styleConfig:map.styleConfig,
     lookConfig:map.lookConfig, themeConfig:map.themeConfig});
@@ -5077,6 +5250,7 @@ function pushHistory(){
 }
 function updateUndo(){ $('#undo').disabled=hpos<=0; $('#redo').disabled=hpos>=history.length-1; }
 function restore(s){ const o=JSON.parse(s); map.nodes=o.nodes; map.rootId=o.rootId; map.title=o.title; map.color=o.color; if(o.links) map.links=o.links; if(o.layout) map.layout=o.layout; if(o.vars) map.vars=o.vars;
+  map.stickies=o.stickies||{};
   // Absent in the snapshot means absent on the map: a setting the user had just
   // added must go away on undo, so these are assigned, not guarded.
   map.style=o.style; map.layoutPreset=o.layoutPreset; map.layoutParams=o.layoutParams; map.layoutConfig=o.layoutConfig; map.styleConfig=o.styleConfig; map.lookConfig=o.lookConfig; map.themeConfig=o.themeConfig;
@@ -6919,7 +7093,7 @@ function placeReparentedSubtree(childId, parentId){
 
 stage.addEventListener('mousedown',e=>{
   // Don't intercept clicks on the chrome / overlay UI.
-  if(e.target.closest('.topbar, .overview, .hint, .toast, .nodebar, .empty, .search-wrap, .save-pill, .tb-group, .side, .picker, .minimap, .breadcrumb')) return;
+  if(e.target.closest('.topbar, .overview, .hint, .toast, .nodebar, .empty, .search-wrap, .save-pill, .tb-group, .side, .picker, .minimap, .breadcrumb, .sticky-note')) return;
   const nodeEl=e.target.closest('.node');
   // If the click lands inside a node that's currently being edited, let
   // contentEditable handle it natively (text selection, cursor placement).
@@ -7205,6 +7379,11 @@ function computeFitView(){   // pure calculation - does not touch `view` or the 
   const xs=[],ys=[],xe=[],ye=[];
   const hidden=hiddenSet();
   for(const id in map.nodes){ if(hidden.has(id))continue; const n=map.nodes[id];xs.push(n.x);ys.push(n.y);xe.push(n.x+(n.w||120));ye.push(n.y+(n.h||40)); }
+  // Sticky notes are part of the canvas; Fit should not leave one off-screen.
+  for(const s of Object.values(map.stickies||{})){
+    if(!s) continue;
+    xs.push(s.x); ys.push(s.y); xe.push(s.x+(s.w||240)); ye.push(s.y+(s.h||160));
+  }
   if(!xs.length) return null;
   const minx=Math.min(...xs),miny=Math.min(...ys),maxx=Math.max(...xe),maxy=Math.max(...ye);
   const {w:SW,h:SH}=_stageSize();
@@ -8816,6 +8995,34 @@ function sanitizeMapData(m){
     ? m.links.filter(l => l && typeof l === 'object').map(l => ({ ...l, from: mapId(l.from), to: mapId(l.to) }))
               .filter(l => l.from && l.to && m.nodes[l.from] && m.nodes[l.to])
     : [];
+  // Floating sticky notes are canvas content too, and a share link takes the
+  // same untrusted path as every other map field. Only present when the source
+  // map had the key, so a map that never used them does not grow an empty field.
+  if(m.stickies !== undefined){
+    const out = {};
+    const raw = m.stickies;
+    const num = (v, d) => Number.isFinite(+v) ? +v : d;
+    if(raw && typeof raw === 'object' && !Array.isArray(raw)){
+      for(const id of Object.keys(raw)){
+        const s = raw[id];
+        if(!s || typeof s !== 'object') continue;
+        let sid = (typeof id === 'string' && SAFE_ID_RE.test(id) && !UNSAFE_NODE_IDS.has(id)) ? id : 's' + uid();
+        while(out[sid]) sid = 's' + uid();
+        const x = Math.max(-200000, Math.min(200000, num(s.x, 0)));
+        const y = Math.max(-200000, Math.min(200000, num(s.y, 0)));
+        const w = Math.max(140, Math.min(900, num(s.w, 240)));
+        const h = Math.max(90, Math.min(900, num(s.h, 160)));
+        const z = Math.max(0, Math.min(1000000, num(s.z, 0)));
+        out[sid] = {
+          id: sid,
+          text: typeof s.text === 'string' ? s.text.slice(0, 20000) : '',
+          x, y, w, h, z,
+          color: safeColor(s.color) || '#fff7b0'
+        };
+      }
+    }
+    m.stickies = out;
+  }
   return m;
 }
 
@@ -11541,7 +11748,17 @@ function standaloneStageMarkup(rootEl){
   if(vp){
     vp.style.transform=''; vp.style.transition='';
     [...vp.children].forEach(ch=>{
-      if(!(ch.id==='edges' || ch.classList.contains('node'))) ch.remove();
+      if(!(ch.id==='edges' || ch.id==='stickyLayer' || ch.classList.contains('node'))) ch.remove();
+    });
+    // A textarea clones its default value, not the user's. Turn each note into
+    // static text and drop its editor chrome so the standalone reader shows the
+    // same annotation it saw on the canvas.
+    clone.querySelectorAll('.sticky-note').forEach(el=>{
+      el.classList.remove('readonly','sel');
+      el.querySelector('.sticky-head')?.remove();
+      el.querySelector('.sticky-resize')?.remove();
+      const ta=el.querySelector('textarea');
+      if(ta){ const d=document.createElement('div'); d.className='sticky-text'; d.textContent=ta.value; ta.replaceWith(d); }
     });
   }
   clone.querySelectorAll('.node').forEach(el=>{
@@ -12016,6 +12233,11 @@ async function exportPNG(opts){
   }
   let minx=1e9,miny=1e9,maxx=-1e9,maxy=-1e9;
   ids.forEach(i=>{const n=map.nodes[i];minx=Math.min(minx,n.x);miny=Math.min(miny,n.y);maxx=Math.max(maxx,n.x+(n.w||120));maxy=Math.max(maxy,n.y+(n.h||40));});
+  const stickyNotes=Object.values(map.stickies||{}).filter(s=>s && typeof s==='object');
+  stickyNotes.forEach(s=>{
+    minx=Math.min(minx,s.x); miny=Math.min(miny,s.y);
+    maxx=Math.max(maxx,s.x+(s.w||240)); maxy=Math.max(maxy,s.y+(s.h||160));
+  });
   const pad=50;
   const W=(maxx-minx+pad*2),H=(maxy-miny+pad*2);
   const scale=pngExportScale(W, H, _isIOSLike());
@@ -12870,6 +13092,40 @@ async function exportPNG(opts){
     if(_tilt) ctx.restore();
   });
 
+  // Floating sticky notes. Canvas export draws them after the tree so they sit
+  // on top, matching the DOM layer's z-index.
+  for(const s of stickyNotes){
+    const w=s.w||240, h=s.h||160;
+    ctx.save();
+    ctx.shadowColor='rgba(0,0,0,.16)'; ctx.shadowBlur=10; ctx.shadowOffsetY=4;
+    roundRect(ctx, s.x, s.y, w, h, 6);
+    ctx.fillStyle=s.color||stickyBg; ctx.fill();
+    ctx.shadowColor='transparent'; ctx.shadowBlur=0; ctx.shadowOffsetY=0;
+    ctx.strokeStyle=stickyEdge; ctx.lineWidth=1; ctx.stroke();
+    ctx.save();
+    roundRect(ctx, s.x, s.y, w, h, 6); ctx.clip();
+    ctx.fillStyle='rgba(0,0,0,.05)'; ctx.fillRect(s.x, s.y, w, 22);
+    // folded corner
+    ctx.beginPath(); ctx.moveTo(s.x+w-16,s.y); ctx.lineTo(s.x+w,s.y+16); ctx.lineTo(s.x+w,s.y); ctx.closePath();
+    ctx.fillStyle='rgba(0,0,0,.10)'; ctx.fill();
+    ctx.fillStyle=stickyInk;
+    ctx.font='13px ui-sans-serif,system-ui,-apple-system,sans-serif';
+    ctx.textAlign='left'; ctx.textBaseline='top';
+    const words=String(s.text||'').split(/\s+/).filter(Boolean);
+    const maxW=w-24;
+    let line='', yy=s.y+32;
+    const flush=()=>{ if(line){ ctx.fillText(line,s.x+12,yy); yy+=18; line=''; } };
+    for(const word of words){
+      const test=line ? line+' '+word : word;
+      if(ctx.measureText(test).width>maxW && line){ flush(); line=word; }
+      else line=test;
+      if(yy>s.y+h-16) break;
+    }
+    if(yy<=s.y+h-16) flush();
+    ctx.restore();
+    ctx.restore();
+  }
+
   try{
     cv.toBlob(b=>{
       // A canvas past the browser's limits encodes to nothing rather than throwing.
@@ -13159,6 +13415,7 @@ $('#newMap').onclick=createMap;
 $('#aiMap').onclick=showAiMapPanel;
 $('#emptyNew').onclick=createMap;
 $('#addChild').onclick=()=>{ if(!map)return; addNode(sel||map.rootId,false); };
+$('#addSticky').onclick=createSticky;
 // Before printing, fit the whole map into view so nothing is clipped on paper.
 let _rzReframeT=null;
 window.addEventListener('resize', ()=>{
