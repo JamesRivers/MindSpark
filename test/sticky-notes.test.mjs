@@ -107,3 +107,30 @@ describe('sticky notes in undo / redo', () => {
     assert.equal(api.depth, depth);
   });
 });
+
+describe('group colour', () => {
+  test('recolours selected nodes and sticky notes, leaving the root alone', () => {
+    const map = base({
+      nodes: {
+        r: { id: 'r', text: 'Root', parent: null, color: '#e0613a' },
+        a: { id: 'a', text: 'A', parent: 'r', color: '#fff' }
+      },
+      stickies: { s1: { id: 's1', text: 'note', x: 0, y: 0, w: 240, h: 160, z: 1, color: '#fff7b0' } }
+    });
+    const toast = [];
+    const { bulkRecolor } = loadFns(['bulkRecolor'], {
+      multiSel: new Set(['r', 'a']),
+      multiSelStickies: new Set(['s1']),
+      map,
+      pushHistory: () => {},
+      render: () => {},
+      updateMultiSelUI: () => {},
+      toast: (m) => toast.push(m)
+    });
+    bulkRecolor('#d9f2ff');
+    assert.equal(map.nodes.a.color, '#d9f2ff');
+    assert.equal(map.nodes.r.color, '#e0613a', 'the root keeps the map accent');
+    assert.equal(map.stickies.s1.color, '#d9f2ff');
+    assert.match(toast[0], /2 items/);
+  });
+});

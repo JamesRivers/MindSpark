@@ -1573,7 +1573,9 @@ function cycleStickyColor(id){
 // floating formatting bar has no business over it. Clicking into a note clears
 // that selection the same way clicking bare canvas does.
 function _clearNodeSelectionForSticky(){
-  if(typeof multiSel!=='undefined' && multiSel.size && typeof clearMultiSelect==='function') clearMultiSelect();
+  if((typeof multiSel!=='undefined' && multiSel.size) || (typeof multiSelStickies!=='undefined' && multiSelStickies.size)){
+    if(typeof clearMultiSelect==='function') clearMultiSelect();
+  }
   if(!sel) return;
   sel=null;
   document.querySelectorAll('.node.sel').forEach(n=>n.classList.remove('sel'));
@@ -1619,7 +1621,12 @@ function _buildStickyEl(s){
   ta.addEventListener('blur',()=>{ if(!READONLY) pushHistory(); });
   // Any interaction on the note brings it above the other notes. The header
   // drag commits the z change with the position on pointerup.
-  el.addEventListener('mousedown',e=>{ e.stopPropagation(); _clearNodeSelectionForSticky(); if(!READONLY) _stickyFront(sid, el); });
+  el.addEventListener('mousedown',e=>{
+    e.stopPropagation();
+    if(selectMode || e.shiftKey){ e.preventDefault(); if(!READONLY) toggleStickySelect(sid); return; }
+    _clearNodeSelectionForSticky();
+    if(!READONLY) _stickyFront(sid, el);
+  });
   el.querySelector('.sticky-del').addEventListener('click',e=>{
     e.stopPropagation(); deleteSticky(sid);
   });
@@ -1629,7 +1636,7 @@ function _buildStickyEl(s){
   const head=el.querySelector('.sticky-head');
   head.addEventListener('pointerdown',e=>{
     const cur=current();
-    if(READONLY || !cur || e.button!==0 || e.target.closest('button')) return;
+    if(selectMode || e.shiftKey || READONLY || !cur || e.button!==0 || e.target.closest('button')) return;
     e.preventDefault(); e.stopPropagation();
     _stickyFront(sid, el);
     const sc=view.k*_uiZ();
@@ -1650,7 +1657,7 @@ function _buildStickyEl(s){
   const grip=el.querySelector('.sticky-resize');
   grip.addEventListener('pointerdown',e=>{
     const cur=current();
-    if(READONLY || !cur || e.button!==0) return;
+    if(selectMode || READONLY || !cur || e.button!==0) return;
     e.preventDefault(); e.stopPropagation();
     _stickyFront(sid, el);
     const sc=view.k*_uiZ();
@@ -1687,6 +1694,7 @@ function renderStickies(){
     el.style.background=s.color||STICKY_COLORS[0];
     el.style.zIndex=String(Number(s.z)||1);
     el.classList.toggle('readonly', !!READONLY);
+    if(typeof multiSelStickies!=='undefined') el.classList.toggle('multi-sel', multiSelStickies.has(s.id));
     const cbtn=el.querySelector('.sticky-color');
     if(cbtn) cbtn.style.background=s.color||STICKY_COLORS[0];
     const ta=el.querySelector('.sticky-text');
@@ -1758,6 +1766,11 @@ function render(){
   edges.innerHTML='';
   clearFormulaCache();
   if(!map){
+    if(typeof multiSel!=='undefined' && (multiSel.size || multiSelStickies.size)){
+      multiSel.clear(); multiSelStickies.clear(); hideBulkBar();
+      document.querySelectorAll('.node.multi-sel,.sticky-note.multi-sel').forEach(n=>n.classList.remove('multi-sel'));
+    }
+    _multiSelMapId=null;
     clearNodes();
     renderStickies();
     $('#empty').style.display='grid';
@@ -1775,6 +1788,13 @@ function render(){
     return;
   }
   $('#empty').style.display='none';
+  if(_multiSelMapId!==map.id){
+    _multiSelMapId=map.id;
+    if(multiSel.size || multiSelStickies.size){
+      multiSel.clear(); multiSelStickies.clear(); hideBulkBar();
+      document.querySelectorAll('.node.multi-sel,.sticky-note.multi-sel').forEach(n=>n.classList.remove('multi-sel'));
+    }
+  }
   const mapStyle = resolvedMapStyle(map);
   viewport.dataset.style = mapStyle;
   viewport.dataset.layout = map.layout || 'balanced';
@@ -5375,7 +5395,10 @@ function select(id,edit){
    bulk delete / recolor / re-parent.
    ============================================================ */
 let multiSel = new Set();
+let multiSelStickies = new Set();
 let reparentMode = false;
+let selectMode = false;
+let _multiSelMapId = null;
 
 function toggleMultiSelect(id){
   // First shift-click seeds the set with the current primary selection so the
@@ -5385,8 +5408,14 @@ function toggleMultiSelect(id){
   else multiSel.add(id);
   updateMultiSelUI();
 }
+function toggleStickySelect(id){
+  if(multiSelStickies.has(id)) multiSelStickies.delete(id);
+  else multiSelStickies.add(id);
+  updateMultiSelUI();
+}
 function clearMultiSelect(){
   multiSel.clear();
+  multiSelStickies.clear();
   reparentMode = false;
   updateMultiSelUI();
 }
@@ -5395,7 +5424,11 @@ function updateMultiSelUI(){
   multiSel.forEach(id=>{
     document.querySelector(`.node[data-id="${id}"]`)?.classList.add('multi-sel');
   });
-  if(multiSel.size >= 2){
+  document.querySelectorAll('.sticky-note.multi-sel').forEach(n=>n.classList.remove('multi-sel'));
+  multiSelStickies.forEach(id=>{
+    document.querySelector(`.sticky-note[data-id="${id}"]`)?.classList.add('multi-sel');
+  });
+  if(multiSel.size + multiSelStickies.size >= 2){
     $('#nodebar')?.remove();   // hide the single-node format toolbar
     showBulkBar();
   } else {
@@ -5411,9 +5444,12 @@ function showBulkBar(prompt){
     bar.innerHTML = `<span class="bulk-count">${prompt}</span>
       <button class="bulk-cancel" data-a="cancel">Cancel</button>`;
   } else {
+    const total=multiSel.size+multiSelStickies.size;
+    const hasNodes=multiSel.size>0;
     bar.innerHTML = `
-      <span class="bulk-count">${multiSel.size} selected</span>
+      <span class="bulk-count">${total} selected</span>
       <div class="bulk-sep"></div>
+      ${hasNodes ? `
       <button data-a="bold" title="Bold all"><b>B</b></button>
       <button data-a="italic" title="Italic all"><i>I</i></button>
       <button data-a="underline" title="Underline all"><u>U</u></button>
@@ -5422,10 +5458,10 @@ function showBulkBar(prompt){
       <button data-a="size" title="Font size">A<span style="font-size:9px">▾</span></button>
       <button data-a="align" title="Text alignment">⇆</button>
       <button data-a="textcolor" title="Text color"><span style="border-bottom:2px solid var(--accent)">A</span></button>
-      <button data-a="highlight" title="Highlight">▦</button>
-      <button data-a="color" title="Node background">🎨</button>
+      <button data-a="highlight" title="Highlight">▦</button>` : ''}
+      <button data-a="color" title="Change colour of every selected item">🎨</button>
       <div class="bulk-sep"></div>
-      <button data-a="reparent" title="Move all under a new parent">⤷</button>
+      ${hasNodes ? `<button data-a="reparent" title="Move all under a new parent">⤷</button>` : ''}
       <button data-a="delete" class="bulk-danger" title="Delete all">🗑</button>
       <button class="bulk-cancel" data-a="cancel" title="Clear selection">✕</button>`;
   }
@@ -5487,7 +5523,13 @@ function showBulkColorPicker(anchorBtn, kind){
   let colors, prop, allowNone=false;
   if(kind==='text'){ colors = TEXT_COLORS; prop='textColor'; }
   else if(kind==='highlight'){ colors = HILITES; prop='highlight'; allowNone=true; }
-  else { colors = ['#fff','#ffd9c2','#ffe9a8','#d6f0c8','#c5e8e4','#cfe0f5','#e6d4f2','#f5d0dd','#e0e0e0']; prop='color'; }
+  else {
+    const nodeColors = ['#fff','#ffd9c2','#ffe9a8','#d6f0c8','#c5e8e4','#cfe0f5','#e6d4f2','#f5d0dd','#e0e0e0'];
+    // Notes have their own pastel palette. A mixed selection gets both sets;
+    // every entry is a valid node colour, so one click can colour both kinds.
+    colors = multiSel.size ? [...new Set(nodeColors.concat(STICKY_COLORS))] : STICKY_COLORS.slice();
+    prop='color';
+  }
   const pk = document.createElement('div');
   pk.className = 'picker';
   pk.innerHTML =
@@ -5498,32 +5540,45 @@ function showBulkColorPicker(anchorBtn, kind){
   pk.addEventListener('mousedown', e=>e.stopPropagation());
   pk.querySelectorAll('button').forEach(b=> b.onclick=()=>{
     const v = b.dataset.c;
-    bulkSetProp(prop, v || null);
+    if(prop==='color') bulkRecolor(v);
+    else bulkSetProp(prop, v || null);
     pk.remove();
   });
   setTimeout(()=>document.addEventListener('click', function cl(e){
     if(!pk.contains(e.target)){ pk.remove(); document.removeEventListener('click', cl); }
   }), 0);
 }
-function bulkColor(color){
-  multiSel.forEach(id=>{ if(map.nodes[id] && id!==map.rootId) map.nodes[id].color = color; });
+function bulkRecolor(color){
+  let changed=0;
+  multiSel.forEach(id=>{
+    const n=map.nodes[id];
+    if(n && id!==map.rootId){ n.color=color; changed++; }
+  });
+  multiSelStickies.forEach(id=>{
+    const s=map.stickies && map.stickies[id];
+    if(s){ s.color=color; changed++; }
+  });
+  if(!changed) return;
   pushHistory(); render(); updateMultiSelUI();
-  toast(`Recolored ${multiSel.size} nodes`);
+  toast(`Recolored ${changed} item${changed===1?'':'s'}`);
 }
 function bulkDelete(){
   const targets = [...multiSel].filter(id => id !== map.rootId);
-  if(!targets.length){ toast('Can’t delete the root'); return; }
+  const stickyTargets = [...multiSelStickies].filter(id => map.stickies && map.stickies[id]);
+  if(!targets.length && !stickyTargets.length){ toast('Can’t delete the root'); return; }
   const removed = new Set();
   targets.forEach(id=>{
     if(!map.nodes[id]) return;
     const rm=[id]; const walk=i=>childrenOf(i).forEach(c=>{rm.push(c);walk(c)}); walk(id);
     rm.forEach(r=>{ delete map.nodes[r]; removed.add(r); });
   });
+  stickyTargets.forEach(id=>{ delete map.stickies[id]; });
   if(sel && removed.has(sel)) sel = map.rootId;
   pruneLinks(removed);
   clearMultiSelect();
   pushHistory(); autoLayout();
-  toast(`Deleted ${removed.size} node${removed.size===1?'':'s'}`);
+  const total=removed.size+stickyTargets.length;
+  toast(`Deleted ${total} item${total===1?'':'s'}`);
 }
 function startBulkReparent(){
   reparentMode = true;
@@ -5549,6 +5604,67 @@ function bulkReparent(targetId){
   clearMultiSelect();
   pushHistory(); autoLayout();
   toast(count ? `Moved ${count} node${count===1?'':'s'}` : 'Nothing moved');
+}
+
+/* ============================================================
+   SELECT MODE - a visible marquee for group selection.
+   Shift-click still works anywhere; this makes the feature
+   discoverable and lets one drag box pick up nodes and notes.
+   ============================================================ */
+function setSelectMode(on){
+  selectMode=!!on;
+  document.body.classList.toggle('select-mode', selectMode);
+  const btn=$('#selectMode'); if(btn) btn.classList.toggle('on', selectMode);
+  if(selectMode){
+    if(typeof cancelLinkMode==='function') cancelLinkMode();
+    reparentMode=false;
+    $('#nodebar')?.remove();
+    if(sel){
+      sel=null;
+      document.querySelectorAll('.node.sel').forEach(n=>n.classList.remove('sel'));
+    }
+    toast('Select mode: drag a box around items, Shift-click to add, Esc to exit');
+  }
+}
+function startMarquee(e){
+  if(!map) return;
+  if(!e.shiftKey) clearMultiSelect();
+  const box=document.createElement('div');
+  box.className='marquee-box';
+  document.body.appendChild(box);
+  const sx=e.clientX, sy=e.clientY;
+  const paint=(x1,y1,x2,y2)=>{
+    box.style.left=Math.min(x1,x2)+'px';
+    box.style.top=Math.min(y1,y2)+'px';
+    box.style.width=Math.abs(x2-x1)+'px';
+    box.style.height=Math.abs(y2-y1)+'px';
+  };
+  paint(sx,sy,sx,sy);
+  const move=ev=>paint(sx,sy,ev.clientX,ev.clientY);
+  const up=ev=>{
+    window.removeEventListener('mousemove',move);
+    window.removeEventListener('mouseup',up);
+    box.remove();
+    const x1=Math.min(sx,ev.clientX), y1=Math.min(sy,ev.clientY);
+    const x2=Math.max(sx,ev.clientX), y2=Math.max(sy,ev.clientY);
+    if(x2-x1<4 && y2-y1<4){ updateMultiSelUI(); return; }   // a click, not a drag
+    const r=stage.getBoundingClientRect(), z=_uiZ();
+    const mx1=((x1-r.left)/z-view.x)/view.k, my1=((y1-r.top)/z-view.y)/view.k;
+    const mx2=((x2-r.left)/z-view.x)/view.k, my2=((y2-r.top)/z-view.y)/view.k;
+    const hit=(bx,by,bw,bh)=>bx<mx2 && bx+bw>mx1 && by<my2 && by+bh>my1;
+    const hidden=hiddenSet();
+    for(const id in map.nodes){
+      if(hidden.has(id)) continue;
+      const n=map.nodes[id];
+      if(hit(n.x,n.y,n.w||120,n.h||40)) multiSel.add(id);
+    }
+    for(const s of Object.values(map.stickies||{})){
+      if(s && hit(s.x,s.y,s.w||240,s.h||160)) multiSelStickies.add(s.id);
+    }
+    updateMultiSelUI();
+  };
+  window.addEventListener('mousemove',move);
+  window.addEventListener('mouseup',up);
 }
 
 /* ============================================================
@@ -7095,6 +7211,12 @@ stage.addEventListener('mousedown',e=>{
   // Don't intercept clicks on the chrome / overlay UI.
   if(e.target.closest('.topbar, .overview, .hint, .toast, .nodebar, .empty, .search-wrap, .save-pill, .tb-group, .side, .picker, .minimap, .breadcrumb, .sticky-note')) return;
   const nodeEl=e.target.closest('.node');
+  if(selectMode){
+    e.preventDefault();
+    if(nodeEl){ if(!READONLY) toggleMultiSelect(nodeEl.dataset.id); return; }
+    if(!READONLY) startMarquee(e);
+    return;
+  }
   // If the click lands inside a node that's currently being edited, let
   // contentEditable handle it natively (text selection, cursor placement).
   // Stage MUST NOT start panning here - that would clear the selection and
@@ -13416,6 +13538,13 @@ $('#aiMap').onclick=showAiMapPanel;
 $('#emptyNew').onclick=createMap;
 $('#addChild').onclick=()=>{ if(!map)return; addNode(sel||map.rootId,false); };
 $('#addSticky').onclick=createSticky;
+$('#selectMode').onclick=()=>setSelectMode(!selectMode);
+window.addEventListener('keydown',e=>{
+  if(isComposingKey(e)) return;
+  if(e.key!=='Escape' || !selectMode) return;
+  if(e.target && e.target.closest && e.target.closest('input,textarea,[contenteditable]')) return;
+  setSelectMode(false); clearMultiSelect();
+});
 // Before printing, fit the whole map into view so nothing is clipped on paper.
 let _rzReframeT=null;
 window.addEventListener('resize', ()=>{

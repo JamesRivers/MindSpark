@@ -4141,6 +4141,21 @@ body.ui-classic.tabs-on.md-ready .stage{grid-column:3;grid-row:2}
     font-size:11px; font-weight:700; line-height:18px; text-align:center;
     box-shadow:0 1px 4px rgba(0,0,0,.3); z-index:6;
   }
+  /* Sticky notes join the same selection set. In select mode the textarea stops
+     taking focus so a click on the note toggles it instead of placing a caret. */
+  .sticky-note.multi-sel{ outline:2.5px solid var(--accent); outline-offset:3px; }
+  body.select-mode #stage{ cursor:crosshair; }
+  body.select-mode .node{ cursor:crosshair; }
+  body.select-mode .sticky-note{ cursor:pointer; }
+  body.select-mode .sticky-text{ pointer-events:none; user-select:none; }
+  body.select-mode .sticky-head button{ pointer-events:none; opacity:.35; }
+  body.select-mode .sticky-resize{ display:none; }
+  #selectMode.on{ background:var(--accent); border-color:var(--accent); color:var(--accent-fg, #fff); }
+  .marquee-box{
+    position:fixed; z-index:900; pointer-events:none; border-radius:4px;
+    border:1.5px dashed var(--accent);
+    background:color-mix(in srgb, var(--accent) 12%, transparent);
+  }
   .bulk-bar{
     position:fixed; bottom:22px; left:50%; transform:translateX(-50%);
     z-index:600; display:flex; align-items:center; gap:4px;
