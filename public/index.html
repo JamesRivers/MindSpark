@@ -67,6 +67,8 @@
     <div class="tb-group">
       <button class="tb wide primary" id="addChild" title="Add child (Tab)">＋ Topic</button>
       <button class="tb" id="addSticky" title="Add a floating sticky note">🗒</button>
+      <button class="tb" id="addGroup" title="Add a red dashed group box around the selection">▭</button>
+      <button class="tb" id="linkTopics" title="Link the selected topic to another (red line)">🔗</button>
       <button class="tb" id="selectMode" title="Select multiple: drag a box around nodes and notes (Esc to exit)">⬚</button>
       <button class="tb" id="layout" title="Tidy layout (rearrange topics into a balanced tree)">⟐</button>
       <button class="tb" id="collapseAll" title="Collapse / expand all branches, one level per click">⊟</button>
@@ -156,6 +158,7 @@
   <div class="stage" id="stage">
     <div id="viewport">
       <svg id="edges"></svg>
+      <div id="groupLayer" class="group-layer"></div>
       <div id="stickyLayer" class="sticky-layer"></div>
     </div>
 

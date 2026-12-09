@@ -4156,6 +4156,35 @@ body.ui-classic.tabs-on.md-ready .stage{grid-column:3;grid-row:2}
     border:1.5px dashed var(--accent);
     background:color-mix(in srgb, var(--accent) 12%, transparent);
   }
+  /* ===== Group boxes - red dashed overlays, behind cards ===== */
+  .group-layer{ position:absolute; inset:0; pointer-events:none; }
+  .group-box{
+    position:absolute; box-sizing:border-box; min-width:100px; min-height:80px;
+    border:2px dashed #e5484d; border-radius:9px;
+    background:rgba(229,72,77,.05);
+    pointer-events:auto; cursor:move;
+  }
+  .group-box.readonly{ cursor:default; background:transparent; }
+  .group-label{
+    position:absolute; left:10px; top:-11px; max-width:calc(100% - 46px);
+    padding:1px 8px; border-radius:6px; border:1px solid #e5484d;
+    background:var(--paper); color:inherit; font:600 11px/1.6 var(--sans);
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:move;
+  }
+  .group-del{
+    position:absolute; right:5px; top:-11px; width:21px; height:21px; padding:0;
+    border-radius:50%; border:1px solid #e5484d;
+    background:var(--paper); color:inherit; font-size:13px; line-height:19px;
+    text-align:center; cursor:pointer; opacity:.8;
+  }
+  .group-del:hover{ opacity:1; }
+  .group-resize{
+    position:absolute; right:0; bottom:0; width:15px; height:15px;
+    cursor:nwse-resize; touch-action:none;
+    background:linear-gradient(135deg, transparent 0 46%, #e5484d 46% 56%, transparent 56% 66%, #e5484d 66% 76%, transparent 76%);
+  }
+  body.select-mode .group-box{ pointer-events:none; }
+  @media print{ .group-del, .group-resize{ display:none !important; } }
   .bulk-bar{
     position:fixed; bottom:22px; left:50%; transform:translateX(-50%);
     z-index:600; display:flex; align-items:center; gap:4px;
@@ -4176,10 +4205,10 @@ body.ui-classic.tabs-on.md-ready .stage{grid-column:3;grid-row:2}
 
   /* ===== Cross-link mode ===== */
   .node.link-source{
-    outline:2.5px solid var(--accent); outline-offset:3px;
+    outline:2.5px solid #e5484d; outline-offset:3px;
     animation:linkpulse 1.1s ease-in-out infinite;
   }
-  @keyframes linkpulse{50%{outline-color:color-mix(in srgb,var(--accent) 40%,transparent)}}
+  @keyframes linkpulse{50%{outline-color:rgba(229,72,77,.35)}}
 
   /* ===== Print - take the map to a meeting ===== */
   @media print{

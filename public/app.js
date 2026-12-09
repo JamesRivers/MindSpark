@@ -1708,6 +1708,142 @@ function renderStickies(){
   }
 }
 
+/* ============================================================
+   GROUP BOXES - red dashed, draggable/resizable overlays that
+   sit behind the cards. Purely visual grouping (no tree change).
+   ============================================================ */
+const _groupEls=new Map();
+let _groupMapId=null;
+function groupList(){ return (map && Array.isArray(map.groups)) ? map.groups : []; }
+function _groupLayer(){
+  let el=document.getElementById('groupLayer');
+  if(!el){
+    el=document.createElement('div'); el.id='groupLayer'; el.className='group-layer';
+    viewport.insertBefore(el, document.getElementById('stickyLayer') || null);
+  }
+  return el;
+}
+function createGroup(){
+  if(!map || READONLY) return;
+  const boxes=[];
+  multiSel.forEach(id=>{ const n=map.nodes[id]; if(n) boxes.push([n.x,n.y,n.w||120,n.h||40]); });
+  multiSelStickies.forEach(id=>{ const s=map.stickies && map.stickies[id]; if(s) boxes.push([s.x,s.y,s.w||240,s.h||160]); });
+  let x,y,w,h;
+  if(boxes.length){
+    const minx=Math.min(...boxes.map(b=>b[0])), miny=Math.min(...boxes.map(b=>b[1]));
+    const maxx=Math.max(...boxes.map(b=>b[0]+b[2])), maxy=Math.max(...boxes.map(b=>b[1]+b[3]));
+    x=minx-30; y=miny-30; w=Math.max(120,maxx-minx+60); h=Math.max(90,maxy-miny+60);
+  } else {
+    const {w:sw,h:sh}=_stageSize();
+    x=(sw/2-view.x)/view.k-180; y=(sh/2-view.y)/view.k-120; w=360; h=240;
+  }
+  const id='g'+uid();
+  if(!Array.isArray(map.groups)) map.groups=[];
+  map.groups.push({ id, x, y, w, h, label:'Group' });
+  pushHistory(); renderGroups();
+  toast('Group box added - drag it, resize the corner, or double-click its label to rename');
+}
+function deleteGroup(id){
+  if(!map || !Array.isArray(map.groups) || READONLY) return;
+  const i=map.groups.findIndex(g=>g.id===id);
+  if(i<0) return;
+  map.groups.splice(i,1);
+  pushHistory(); renderGroups();
+}
+function _buildGroupEl(g){
+  const gid=g.id;
+  const current=()=> (map && Array.isArray(map.groups)) ? map.groups.find(x=>x.id===gid) : null;
+  const el=document.createElement('div');
+  el.className='group-box';
+  el.dataset.id=gid;
+  el.innerHTML='<div class="group-label" title="Double-click to rename"></div><button class="group-del" type="button" title="Delete group" aria-label="Delete group">×</button><div class="group-resize" title="Resize group"></div>';
+  const label=el.querySelector('.group-label');
+  label.textContent=g.label||'';
+  label.style.display=(g.label||'').trim() ? '' : 'none';
+  label.addEventListener('dblclick',e=>{
+    e.stopPropagation();
+    const cur=current(); if(!cur || READONLY) return;
+    const next=window.prompt('Group label', cur.label||'');
+    if(next===null) return;
+    cur.label=String(next).trim().slice(0,80);
+    pushHistory(); renderGroups();
+  });
+  el.querySelector('.group-del').addEventListener('click',e=>{
+    e.stopPropagation(); deleteGroup(gid);
+  });
+  if(READONLY){
+    el.classList.add('readonly');
+    el.querySelector('.group-del').style.display='none';
+    el.querySelector('.group-resize').style.display='none';
+  } else {
+    el.addEventListener('pointerdown',e=>{
+      if(READONLY || e.button!==0 || e.target.closest('button,.group-resize')) return;
+      const cur=current(); if(!cur) return;
+      e.preventDefault(); e.stopPropagation();
+      const sc=view.k*_uiZ();
+      const sx=e.clientX, sy=e.clientY, ox=cur.x, oy=cur.y;
+      const move=ev=>{
+        cur.x=ox+(ev.clientX-sx)/sc;
+        cur.y=oy+(ev.clientY-sy)/sc;
+        el.style.left=cur.x+'px'; el.style.top=cur.y+'px';
+      };
+      const up=()=>{
+        window.removeEventListener('pointermove',move);
+        window.removeEventListener('pointerup',up);
+        pushHistory();
+      };
+      window.addEventListener('pointermove',move);
+      window.addEventListener('pointerup',up);
+    });
+    const grip=el.querySelector('.group-resize');
+    grip.addEventListener('pointerdown',e=>{
+      if(READONLY || e.button!==0) return;
+      const cur=current(); if(!cur) return;
+      e.preventDefault(); e.stopPropagation();
+      const sc=view.k*_uiZ();
+      const sx=e.clientX, sy=e.clientY, sw=cur.w, sh=cur.h;
+      const move=ev=>{
+        cur.w=Math.max(100, Math.round(sw+(ev.clientX-sx)/sc));
+        cur.h=Math.max(80, Math.round(sh+(ev.clientY-sy)/sc));
+        el.style.width=cur.w+'px'; el.style.height=cur.h+'px';
+      };
+      const up=()=>{
+        window.removeEventListener('pointermove',move);
+        window.removeEventListener('pointerup',up);
+        pushHistory();
+      };
+      window.addEventListener('pointermove',move);
+      window.addEventListener('pointerup',up);
+    });
+  }
+  return el;
+}
+function renderGroups(){
+  const layer=_groupLayer();
+  if(!map){
+    _groupEls.clear(); layer.innerHTML=''; _groupMapId=null; return;
+  }
+  if(_groupMapId!==map.id){ _groupEls.clear(); layer.innerHTML=''; _groupMapId=map.id; }
+  const live=new Set();
+  for(const g of groupList()){
+    if(!g || !g.id) continue;
+    live.add(g.id);
+    let el=_groupEls.get(g.id);
+    if(!el){ el=_buildGroupEl(g); layer.appendChild(el); _groupEls.set(g.id,el); }
+    el.style.left=g.x+'px'; el.style.top=g.y+'px';
+    el.style.width=g.w+'px'; el.style.height=g.h+'px';
+    el.classList.toggle('readonly', !!READONLY);
+    const del=el.querySelector('.group-del'), gripEl=el.querySelector('.group-resize');
+    if(del) del.style.display=READONLY?'none':'';
+    if(gripEl) gripEl.style.display=READONLY?'none':'';
+    const label=el.querySelector('.group-label');
+    if(label){ label.textContent=g.label||''; label.style.display=(g.label||'').trim() ? '' : 'none'; }
+  }
+  for(const [id,el] of _groupEls){
+    if(!live.has(id)){ el.remove(); _groupEls.delete(id); }
+  }
+}
+
 
 // Tree table cells. The layout engine knows the width of every depth column and
 // the height of every subtree block; render() applies those as real element
@@ -1772,6 +1908,7 @@ function render(){
     }
     _multiSelMapId=null;
     clearNodes();
+    renderGroups();
     renderStickies();
     $('#empty').style.display='grid';
     $('#nodebar')?.remove();              // no node toolbar on a blank canvas
@@ -2182,6 +2319,7 @@ function render(){
     _treeTableCellSizes = null;
   }
   drawEdges(hidden);
+  renderGroups();
   renderStickies();
   positionNodeBar();
   scheduleTokenTotal();
@@ -3063,7 +3201,7 @@ function drawEdges(hidden){
   });
   edges.innerHTML =
     edgePathsHTML(merged) +
-    (linkPath ? `<path d="${linkPath}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="2 6" stroke-linecap="round" opacity="0.85"/>` : '') +
+    (linkPath ? `<path d="${linkPath}" fill="none" stroke="#e5484d" stroke-width="2.5" stroke-dasharray="3 5" stroke-linecap="round"/>` : '') +
     buildEdgeLabels(hidden, layout);
 }
 // Build <path> elements from merged edge segments (Map key → path data).
@@ -5251,7 +5389,7 @@ function toggleMdMode(on){
 // edit instead. restore() must put back every field listed here.
 function historySnapshot(){
   return JSON.stringify({nodes:map.nodes,rootId:map.rootId,title:map.title,color:map.color,links:map.links||[],layout:map.layout,vars:map.vars||{},
-    stickies:map.stickies||{},
+    stickies:map.stickies||{}, groups:map.groups||[],
     style:map.style, layoutPreset:map.layoutPreset, layoutParams:map.layoutParams,
     layoutConfig:map.layoutConfig, styleConfig:map.styleConfig,
     lookConfig:map.lookConfig, themeConfig:map.themeConfig});
@@ -5271,6 +5409,7 @@ function pushHistory(){
 function updateUndo(){ $('#undo').disabled=hpos<=0; $('#redo').disabled=hpos>=history.length-1; }
 function restore(s){ const o=JSON.parse(s); map.nodes=o.nodes; map.rootId=o.rootId; map.title=o.title; map.color=o.color; if(o.links) map.links=o.links; if(o.layout) map.layout=o.layout; if(o.vars) map.vars=o.vars;
   map.stickies=o.stickies||{};
+  map.groups=o.groups||[];
   // Absent in the snapshot means absent on the map: a setting the user had just
   // added must go away on undo, so these are assigned, not guarded.
   map.style=o.style; map.layoutPreset=o.layoutPreset; map.layoutParams=o.layoutParams; map.layoutConfig=o.layoutConfig; map.styleConfig=o.styleConfig; map.lookConfig=o.lookConfig; map.themeConfig=o.themeConfig;
@@ -5676,7 +5815,7 @@ function startLinkMode(sourceId){
   if(!sourceId || READONLY){ return; }
   linkMode = true; linkSource = sourceId;
   document.querySelector(`.node[data-id="${sourceId}"]`)?.classList.add('link-source');
-  toast('Link mode - click another node (Esc to cancel)');
+  toast('Link mode - click another topic to draw a red link (Esc to cancel)');
 }
 function cancelLinkMode(){
   linkMode = false; linkSource = null;
@@ -7506,6 +7645,11 @@ function computeFitView(){   // pure calculation - does not touch `view` or the 
     if(!s) continue;
     xs.push(s.x); ys.push(s.y); xe.push(s.x+(s.w||240)); ye.push(s.y+(s.h||160));
   }
+  // Group boxes too.
+  for(const g of (Array.isArray(map.groups)?map.groups:[])){
+    if(!g) continue;
+    xs.push(g.x); ys.push(g.y); xe.push(g.x+(g.w||360)); ye.push(g.y+(g.h||240));
+  }
   if(!xs.length) return null;
   const minx=Math.min(...xs),miny=Math.min(...ys),maxx=Math.max(...xe),maxy=Math.max(...ye);
   const {w:SW,h:SH}=_stageSize();
@@ -9144,6 +9288,30 @@ function sanitizeMapData(m){
       }
     }
     m.stickies = out;
+  }
+  // Group boxes are visual annotations only. Sanitise their geometry and label;
+  // only present when the source map had the field.
+  if(m.groups !== undefined){
+    const out = [];
+    const raw = Array.isArray(m.groups) ? m.groups : [];
+    const used = new Set();
+    const num = (v, d) => Number.isFinite(+v) ? +v : d;
+    for(const g of raw){
+      if(!g || typeof g !== 'object') continue;
+      let gid = (typeof g.id === 'string' && SAFE_ID_RE.test(g.id) && !UNSAFE_NODE_IDS.has(g.id)) ? g.id : 'g' + uid();
+      while(used.has(gid)) gid = 'g' + uid();
+      used.add(gid);
+      out.push({
+        id: gid,
+        x: Math.max(-200000, Math.min(200000, num(g.x, 0))),
+        y: Math.max(-200000, Math.min(200000, num(g.y, 0))),
+        w: Math.max(100, Math.min(3000, num(g.w, 360))),
+        h: Math.max(80, Math.min(3000, num(g.h, 240))),
+        label: typeof g.label === 'string' ? g.label.slice(0, 80) : ''
+      });
+      if(out.length >= 500) break;
+    }
+    m.groups = out;
   }
   return m;
 }
@@ -11870,7 +12038,12 @@ function standaloneStageMarkup(rootEl){
   if(vp){
     vp.style.transform=''; vp.style.transition='';
     [...vp.children].forEach(ch=>{
-      if(!(ch.id==='edges' || ch.id==='stickyLayer' || ch.classList.contains('node'))) ch.remove();
+      if(!(ch.id==='edges' || ch.id==='groupLayer' || ch.id==='stickyLayer' || ch.classList.contains('node'))) ch.remove();
+    });
+    clone.querySelectorAll('.group-box').forEach(el=>{
+      el.classList.remove('readonly');
+      el.querySelector('.group-del')?.remove();
+      el.querySelector('.group-resize')?.remove();
     });
     // A textarea clones its default value, not the user's. Turn each note into
     // static text and drop its editor chrome so the standalone reader shows the
@@ -12210,6 +12383,7 @@ async function exportPNG(opts){
   const themeNodeBg = css('--card-bg')   || css('--node-bg') || '#ffffff';   // the cards' fill, with the per-map nodeBg setting applied
   const themeLine   = css('--line')      || '#d8cfbf';
   const accent      = css('--accent')    || '#e0613a';
+  const groupRed    = '#e5484d';
   const toolbarBg   = css('--toolbar-bg') || '#fbf8f2';
   const toolbarText = css('--toolbar-text') || '#23201b';
   const line2       = css('--line-2') || themeEdge;
@@ -12359,6 +12533,11 @@ async function exportPNG(opts){
   stickyNotes.forEach(s=>{
     minx=Math.min(minx,s.x); miny=Math.min(miny,s.y);
     maxx=Math.max(maxx,s.x+(s.w||240)); maxy=Math.max(maxy,s.y+(s.h||160));
+  });
+  const groups=(Array.isArray(map.groups)?map.groups:[]).filter(g=>g && typeof g==='object');
+  groups.forEach(g=>{
+    minx=Math.min(minx,g.x); miny=Math.min(miny,g.y);
+    maxx=Math.max(maxx,g.x+(g.w||360)); maxy=Math.max(maxy,g.y+(g.h||240));
   });
   const pad=50;
   const W=(maxx-minx+pad*2),H=(maxy-miny+pad*2);
@@ -12767,10 +12946,10 @@ async function exportPNG(opts){
   ctx.setLineDash([]);
   ctx.shadowBlur = 0;
 
-  // Cross-links - dotted accent curves (match the on-screen rendering)
+  // Cross-links - dotted red curves (match the on-screen rendering)
   if(map.links && map.links.length){
     ctx.save();
-    ctx.strokeStyle = accent;
+    ctx.strokeStyle = groupRed;
     ctx.lineWidth = 2;
     ctx.setLineDash([2, 6]);
     ctx.globalAlpha = 0.85;
@@ -12819,6 +12998,25 @@ async function exportPNG(opts){
       const offX=horizontal ? 0 : -10;
       ctx.fillText(n.label, mx+offX, my+offY);
     });
+    ctx.restore();
+  }
+
+  // Group boxes - red dashed overlays, beneath the cards.
+  for(const g of groups){
+    const gw=g.w||360, gh=g.h||240;
+    ctx.save();
+    ctx.globalAlpha=0.05; ctx.fillStyle=groupRed; ctx.fillRect(g.x,g.y,gw,gh);
+    ctx.globalAlpha=1; ctx.strokeStyle=groupRed; ctx.lineWidth=2; ctx.setLineDash([8,6]);
+    ctx.strokeRect(g.x,g.y,gw,gh);
+    ctx.setLineDash([]);
+    if(g.label){
+      ctx.font='600 11px ui-sans-serif,system-ui,-apple-system,sans-serif';
+      const lw=ctx.measureText(g.label).width+14;
+      ctx.fillStyle=stageBg; ctx.fillRect(g.x+8,g.y-16,lw,18);
+      ctx.strokeStyle=groupRed; ctx.lineWidth=1; ctx.strokeRect(g.x+8,g.y-16,lw,18);
+      ctx.fillStyle=groupRed; ctx.textAlign='left'; ctx.textBaseline='middle';
+      ctx.fillText(g.label,g.x+15,g.y-7);
+    }
     ctx.restore();
   }
 
@@ -13538,6 +13736,8 @@ $('#aiMap').onclick=showAiMapPanel;
 $('#emptyNew').onclick=createMap;
 $('#addChild').onclick=()=>{ if(!map)return; addNode(sel||map.rootId,false); };
 $('#addSticky').onclick=createSticky;
+$('#addGroup').onclick=createGroup;
+$('#linkTopics').onclick=()=>{ if(!map)return; if(!sel){ toast('Select a topic first, then click the link button'); return; } startLinkMode(sel); };
 $('#selectMode').onclick=()=>setSelectMode(!selectMode);
 window.addEventListener('keydown',e=>{
   if(isComposingKey(e)) return;

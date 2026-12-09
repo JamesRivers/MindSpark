@@ -134,3 +134,50 @@ describe('group colour', () => {
     assert.match(toast[0], /2 items/);
   });
 });
+
+describe('group boxes in map sanitising', () => {
+  test('a map without groups does not grow the field', () => {
+    const out = sanitizeMapData(base());
+    assert.equal('groups' in out, false);
+  });
+
+  test('valid groups keep their geometry and label', () => {
+    const out = sanitizeMapData(base({ groups: [
+      { id: 'g1', x: 10, y: 20, w: 300, h: 200, label: 'Research' }
+    ] }));
+    assert.deepEqual(out.groups[0], { id: 'g1', x: 10, y: 20, w: 300, h: 200, label: 'Research' });
+  });
+
+  test('sizes are clamped, labels bounded, bad entries dropped and ids made unique', () => {
+    const out = sanitizeMapData(base({ groups: [
+      null,
+      { id: 'g1', x: 1e9, y: -1e9, w: 1, h: 1, label: 'x'.repeat(200) },
+      { id: 'g1', x: 0, y: 0, w: 360, h: 240, label: 'second' }
+    ] }));
+    assert.equal(out.groups.length, 2);
+    const a=out.groups[0], b=out.groups[1];
+    assert.equal(a.x, 200000);
+    assert.equal(a.y, -200000);
+    assert.equal(a.w, 100);
+    assert.equal(a.h, 80);
+    assert.equal(a.label.length, 80);
+    assert.notEqual(a.id, b.id, 'duplicate ids are renamed');
+  });
+});
+
+describe('group boxes in undo / redo', () => {
+  test('creating and resizing a group is undoable', () => {
+    const { api, map } = historyHarness();
+    api.pushHistory();
+    map.groups = [{ id: 'g1', x: 0, y: 0, w: 360, h: 240, label: 'Group' }];
+    api.pushHistory();
+    map.groups[0].w = 500;
+    api.pushHistory();
+    api.undo();
+    assert.equal(api.map.groups[0].w, 360);
+    api.undo();
+    assert.deepEqual(api.map.groups, []);
+    api.redo();
+    assert.equal(api.map.groups[0].label, 'Group');
+  });
+});
