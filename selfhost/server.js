@@ -346,9 +346,21 @@ function resultPage(token, state, error, allowedOrigin) {
 // ---------------------------------------------------------------------------
 // Static files
 // ---------------------------------------------------------------------------
+function assetVersion(file){
+  try{ return Math.round(fs.statSync(path.join(PUBLIC_DIR, file)).mtimeMs).toString(36); }
+  catch(e){ return ''; }
+}
 function injectConfig(html) {
   // config.js must run before app.js; it is local and tiny, so no defer needed.
-  let out = html.replace('<script src="./templates.js"', '<script src="./config.js"></script>\n<script src="./templates.js"');
+  // The ?v= stamp is the file's mtime. HTML is served no-cache, so after a
+  // deploy it points at a new URL and neither the browser nor Cloudflare's
+  // edge can keep serving the previous app.js/styles.css for its 4-hour TTL.
+  const vApp=assetVersion('app.js'), vCss=assetVersion('styles.css'), vTpl=assetVersion('templates.js');
+  let out = html;
+  if(vCss) out = out.replace('href="./styles.css"', `href="./styles.css?v=${vCss}"`);
+  if(vTpl) out = out.replace('<script src="./templates.js"', `<script src="./templates.js?v=${vTpl}"`);
+  if(vApp) out = out.replace('<script src="./app.js"', `<script src="./app.js?v=${vApp}"`);
+  out = out.replace('<script src="./templates.js', '<script src="./config.js"></script>\n<script src="./templates.js');
   if (EXTRA_CONNECT) {
     out = out.replace(
       /(<meta http-equiv="Content-Security-Policy" content="[^"]*?connect-src [^;"]+)/,

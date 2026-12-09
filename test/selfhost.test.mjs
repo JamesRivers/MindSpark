@@ -77,13 +77,15 @@ describe('selfhost server', () => {
     });
   });
 
-  test('index.html loads config.js before app.js', async () => {
+  test('index.html loads config.js before app.js, with cache-busting versions', async () => {
     const html = await (await fetch(`${BASE}/`)).text();
     const cfg = html.indexOf('<script src="./config.js"></script>');
-    const app = html.indexOf('<script src="./app.js"');
+    const app = html.indexOf('<script src="./app.js?v=');
     assert.ok(cfg !== -1, 'config script tag injected');
-    assert.ok(app !== -1, 'app script tag present');
+    assert.ok(app !== -1, 'app script tag is versioned');
     assert.ok(cfg < app, 'config runs before the app');
+    assert.match(html, /href="\.\/styles\.css\?v=/);
+    assert.match(html, /src="\.\/templates\.js\?v=/);
   });
 
   test('a callback without a code renders the failure page, not a token', async () => {
