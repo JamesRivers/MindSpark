@@ -7056,6 +7056,13 @@ function positionNodeBar(){
       <button data-a="label" class="${n.label?'on':''}" title="Branch label (text above the connecting line)">🏷</button>
       ${!isRoot?'<button data-a="del" title="Delete (Del)">🗑</button>':''}
     </div>
+    ${!isRoot?`<div class="nb-div"></div>
+    <div class="nb-group nb-move-group">
+      <button data-a="outdent" title="Outdent - move up a level (Alt+←)">←</button>
+      <button data-a="indent" title="Indent under the previous topic (Alt+→)">→</button>
+      <button data-a="up" title="Move up among siblings (Alt+↑)">↑</button>
+      <button data-a="down" title="Move down among siblings (Alt+↓)">↓</button>
+    </div>`:''}
     <div class="nb-div"></div>
     <div class="nb-group">
       <button data-a="size" class="fmt-btn size-btn" title="Font size"><span>${escapeHtml(String(fs))}</span><span class="caret">▾</span></button>
@@ -7125,6 +7132,10 @@ function positionNodeBar(){
       else if(a==='sibling') addNode(sel,true);
       else if(a==='edit') startEdit(sel);
       else if(a==='del') deleteNode(sel);
+      else if(a==='up') moveSibling(sel,-1);
+      else if(a==='down') moveSibling(sel,1);
+      else if(a==='indent') indentNode(sel);
+      else if(a==='outdent') outdentNode(sel);
       else if(a==='collapse'){ map.nodes[sel].collapsed=!map.nodes[sel].collapsed; pushHistory(); autoLayout(); }
       else if(a==='bold')      inlineOrToggle('bold',      'bold');
       else if(a==='italic')    inlineOrToggle('italic',    'italic');
@@ -7281,8 +7292,7 @@ function insertSibling(dragId, refId, mode){
   return true;
 }
 // Re-parent a node and propagate the new side down its subtree
-function reparent(childId, newParentId){
-  if(childId===map.rootId) return false;       // can't re-parent the root
+function reparent(childId, newParentId){  if(childId===map.rootId) return false;       // can't re-parent the root
   if(childId===newParentId) return false;
   if(isDescendant(newParentId, childId)) return false;
   const child=map.nodes[childId];
@@ -7307,6 +7317,78 @@ function reparent(childId, newParentId){
   pushHistory(); autoLayout();
   toast('Re-parented to "'+(map.nodes[newParentId].text||'…')+'"');
   return true;
+}
+// Move a node's key before/after another in map.nodes. Sibling order is the
+// insertion order of map.nodes, which is why this is how both drag-reorder and
+// the explicit Move controls express it.
+function _moveMapKey(id, refId, mode){
+  const node=map.nodes[id]; if(!node || id===refId) return;
+  const out={};
+  for(const k in map.nodes){
+    if(k===id) continue;
+    if(k===refId && mode==='before') out[id]=node;
+    out[k]=map.nodes[k];
+    if(k===refId && mode==='after') out[id]=node;
+  }
+  if(!out[id]) out[id]=node;
+  map.nodes=out;
+}
+function _lastDescendantId(id){
+  let last=id;
+  withChildIndex(()=>{
+    const walk=n=>{ last=n; childrenOf(n).forEach(walk); };
+    walk(id);
+  });
+  return last;
+}
+// Move among same-side siblings. Left and right branches of a balanced root are
+// separate columns, so Up/Down should not jump across the root.
+function moveSibling(id, dir){
+  if(READONLY) return false;
+  const n=map.nodes[id];
+  if(!n || !n.parent){ toast('The root cannot be reordered'); return false; }
+  const list=childrenOf(n.parent).filter(x=>map.nodes[x] && map.nodes[x].side===n.side);
+  const i=list.indexOf(id), j=i+dir;
+  if(i<0 || j<0 || j>=list.length){
+    toast(dir<0 ? 'Already first in this branch' : 'Already last in this branch');
+    return false;
+  }
+  _moveMapKey(id, list[j], dir<0 ? 'before' : 'after');
+  pushHistory(); autoLayout();
+  toast(dir<0 ? 'Moved up' : 'Moved down');
+  return true;
+}
+// Make the node a child of its previous same-side sibling (classic mind-map
+// "indent"). It becomes that sibling's last child.
+function indentNode(id){
+  if(READONLY) return false;
+  const n=map.nodes[id];
+  if(!n || !n.parent){ toast('The root cannot be indented'); return false; }
+  const list=childrenOf(n.parent).filter(x=>map.nodes[x] && map.nodes[x].side===n.side);
+  const i=list.indexOf(id);
+  if(i<=0){ toast('No previous sibling to nest under'); return false; }
+  const prev=list[i-1];
+  n.parent=prev;
+  const side=map.nodes[prev].side || 'right';
+  withChildIndex(()=>{
+    const propagate=(nid,s)=>{ map.nodes[nid].side=s; childrenOf(nid).forEach(c=>propagate(c,s)); };
+    propagate(id, side);
+  });
+  _moveMapKey(id, _lastDescendantId(prev), 'after');
+  pushHistory(); autoLayout();
+  toast('Indented under the previous topic');
+  return true;
+}
+// Promote the node to be a sibling of its parent, immediately after it.
+function outdentNode(id){
+  if(READONLY) return false;
+  const n=map.nodes[id];
+  if(!n || !n.parent){ toast('Already at the top level'); return false; }
+  const parent=map.nodes[n.parent];
+  if(!parent || !parent.parent){ toast('Already at the top level'); return false; }
+  const ok=insertSibling(id, n.parent, 'after');
+  if(ok) toast('Outdented');
+  return ok;
 }
 // Reposition an existing subtree to sit cleanly as a child of `parentId`,
 // shifting the whole subtree rigidly (preserves its internal arrangement).
@@ -7790,6 +7872,10 @@ window.addEventListener('keydown',e=>{
   else if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();deleteNode(sel);}
   else if(e.key==='F2'){e.preventDefault();startEdit(sel);}
   else if(e.key===' '){e.preventDefault();const n=map.nodes[sel];if(childrenOf(sel).length){n.collapsed=!n.collapsed;pushHistory();autoLayout();}}
+  else if(e.altKey && e.key==='ArrowUp'){ e.preventDefault(); moveSibling(sel,-1); }
+  else if(e.altKey && e.key==='ArrowDown'){ e.preventDefault(); moveSibling(sel,1); }
+  else if(e.altKey && e.key==='ArrowLeft'){ e.preventDefault(); outdentNode(sel); }
+  else if(e.altKey && e.key==='ArrowRight'){ e.preventDefault(); indentNode(sel); }
   else if(e.key==='ArrowLeft'||e.key==='ArrowRight'||e.key==='ArrowUp'||e.key==='ArrowDown'){
     e.preventDefault();
     const next=navTarget(sel, e.key);

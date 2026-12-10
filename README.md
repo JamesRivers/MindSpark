@@ -29,7 +29,7 @@ Everything below the "Collaboration" heading needs the optional cloud worker; ev
 - **Infinite canvas** with smooth pan & zoom, fit-to-screen, and a minimap
 - **Keyboard-first editing** - `Tab` for child, `Enter` for sibling, `F2` to rename, `Del` to remove, start typing to edit
 - **Live auto-layout** - the tree tidies itself as you type, so a growing node never overlaps its neighbours
-- **Drag-and-drop reordering** - drop a topic on another's centre to nest it, or on its top/bottom edge to insert it between siblings and reorder
+- **Drag-and-drop reordering** - drop a topic on another's centre to nest it, or on its top/bottom edge to insert it between siblings and reorder; the selected topic's ↑/↓/←/→ controls (or Alt+Arrow) reorder, indent and outdent without dragging
 - **Layout options** - Balanced (split left/right), Right, Left, or Down (org-chart)
 - **Incremental collapse / expand** - one branch depth per click, either per-node or across the whole map at once (cycles fully-open ↔ fully-closed, reporting progress as it goes)
 - **Touch support** - pan, pinch-zoom, drag and select on phones and tablets
